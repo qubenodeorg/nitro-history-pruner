@@ -38,9 +38,18 @@ block it doesn't know (`unexpected database tail`). Upstream Geth only
 recognizes the Ethereum Merge block. Nitro doesn't set a history mode, so a
 pruned Arbitrum database fails at startup.
 
-[`patches/`](patches) holds a small patch to Nitro's go-ethereum. It accepts
-any ancient tail whose header is still present and uses it as the history
-cutoff. The patch includes a test.
+[`patches/`](patches) holds two small patches to Nitro's go-ethereum:
+
+- `go-ethereum-accept-pruned-history.patch` accepts any ancient tail whose
+  header is still present and uses it as the history cutoff. It includes a
+  test.
+- `go-ethereum-prune-pruned-genesis.patch` lets Nitro's offline state prune
+  (`--init.prune`) run on a history-pruned database. Unpatched, the prune
+  reads the full genesis block after hours of building its bloom filter and
+  fails with `missing genesis block`, because the genesis body was pruned.
+  The patch reads headers only, which is all the prune uses. It also fixes
+  the false-positive state-root cleanup, which otherwise stops silently at
+  the first pruned block.
 [`scripts/build-nitro-image.sh`](scripts/build-nitro-image.sh) builds an image
 that is the official Nitro image with only `/usr/local/bin/nitro` replaced, and
 the pruner added.
