@@ -113,7 +113,7 @@ func TestPruneByBlocks(t *testing.T) {
 	if err := Execute(db, plan); err != nil {
 		t.Fatal(err)
 	}
-	if tail, _ := db.Tail(); tail != wantCutoff {
+	if tail, _ := db.Tail(rawdb.ChainFreezerBlockDataGroup); tail != wantCutoff {
 		t.Fatalf("tail %d, want %d", tail, wantCutoff)
 	}
 	for _, b := range tc.blocks {
@@ -201,10 +201,10 @@ func TestDryRunEstimateReadsIndex(t *testing.T) {
 	}
 }
 
-// TestUnpatchedGethRejectsPrunedDB documents why the Nitro image needs the
-// accompanying go-ethereum patch: stock "keep all history" mode refuses a
-// database whose tail is not a predefined prune point.
-func TestUnpatchedGethRejectsPrunedDB(t *testing.T) {
+// TestNitroGethAcceptsPrunedDB checks that the go-ethereum this module builds
+// against (Nitro's fork, see go.mod) opens a database pruned by this tool in
+// its default "keep all history" mode. Nitro v3.12 and later need no patch.
+func TestNitroGethAcceptsPrunedDB(t *testing.T) {
 	tc := newTestChain(t)
 	db := tc.open(t, false)
 	plan, err := MakePlan(db, tc.freezerDir(), Options{RetainBlocks: 64})
@@ -216,8 +216,7 @@ func TestUnpatchedGethRejectsPrunedDB(t *testing.T) {
 	}
 	_, err = core.NewBlockChain(db, nil, tc.gspec, beacon.New(ethash.NewFaker()), core.DefaultConfig().WithStateScheme(rawdb.PathScheme))
 	db.Close()
-	if err == nil {
-		t.Skip("this go-ethereum accepts pruned databases; the image patch is not needed")
+	if err != nil {
+		t.Fatalf("geth refused the pruned database: %v", err)
 	}
-	t.Logf("unpatched geth refuses the pruned database as expected: %v", err)
 }
