@@ -31,14 +31,19 @@ The cutoff is the first block whose timestamp falls inside the retention
 window. It's found by binary search over headers, so `-retention 180d` means
 180 days of wall-clock time, whatever the block rate.
 
-### Why Nitro needs a patch
+### Which Nitro versions work
 
-By default, Geth refuses to start on a database whose history was cut at a
-block it doesn't know (`unexpected database tail`). Upstream Geth only
-recognizes the Ethereum Merge block. Nitro doesn't set a history mode, so a
-pruned Arbitrum database fails at startup.
+**Nitro v3.12 and later:** the official image works as is. Its go-ethereum
+records an externally pruned history tail in the default "keep all history"
+mode, for both hash and path state schemes. Download the pruner binary from
+[Releases](https://github.com/qubenodeorg/nitro-history-pruner/releases) and
+mount it into the official image (below). This module builds against Nitro's
+go-ethereum fork (see the `replace` in `go.mod`), so its freezer handling
+matches the node's.
 
-[`patches/`](patches) holds two small patches to Nitro's go-ethereum:
+**Nitro v3.11 and earlier** refuse a database whose history was cut at a block
+they don't know (`unexpected database tail`). [`patches/`](patches) holds two
+small patches to Nitro's go-ethereum for those versions:
 
 - `go-ethereum-accept-pruned-history.patch` accepts any ancient tail whose
   header is still present and uses it as the history cutoff. It includes a
@@ -50,37 +55,42 @@ pruned Arbitrum database fails at startup.
   The patch reads headers only, which is all the prune uses. It also fixes
   the false-positive state-root cleanup, which otherwise stops silently at
   the first pruned block.
-[`scripts/build-nitro-image.sh`](scripts/build-nitro-image.sh) builds an image
-that is the official Nitro image with only `/usr/local/bin/nitro` replaced, and
-the pruner added.
 
-## Build the image
-
-On an amd64 host with Docker and about 40 GB of free disk:
+[`scripts/build-nitro-image.sh`](scripts/build-nitro-image.sh) builds such an
+image: the official Nitro image with only `/usr/local/bin/nitro` replaced, and
+the pruner added. On an amd64 host with Docker and about 40 GB of free disk:
 
 ```bash
 scripts/build-nitro-image.sh v3.11.3 offchainlabs/nitro-node:v3.11.3-beb2108 nitro-node-pruned:v3.11.3
 ```
 
+A path-scheme node (`--execution.caching.state-scheme=path`) prunes stale
+state online, so it never needs `--init.prune` at all.
+
 ## Prune
+
+With Nitro v3.12+ and the release binary at `/usr/local/bin/nitro-history-pruner`
+(run it inside the Nitro image, as Nitro's user, so rewritten files keep their
+owner):
 
 ```bash
 docker stop -t 1800 arbitrum-nitro
 
-# Dry run: prints the cutoff block and how much space it frees.
-docker run --rm -v /var/lib/arbitrum:/home/user/.arbitrum \
-  --entrypoint nitro-history-pruner nitro-node-pruned:v3.11.3 \
-  -chaindata /home/user/.arbitrum/arb1/nitro/l2chaindata -retention 180d
+prune() {
+  docker run --rm -v /var/lib/arbitrum:/home/user/.arbitrum \
+    -v /usr/local/bin/nitro-history-pruner:/usr/local/bin/nitro-history-pruner:ro \
+    --entrypoint nitro-history-pruner offchainlabs/nitro-node:v3.12.4-960ca0a \
+    -chaindata /home/user/.arbitrum/arb1/nitro/l2chaindata -retention 180d "$@"
+}
+prune        # dry run: prints the cutoff block and how much space it frees
+prune -yes   # prune for real
 
-# Prune for real.
-docker run --rm -v /var/lib/arbitrum:/home/user/.arbitrum \
-  --entrypoint nitro-history-pruner nitro-node-pruned:v3.11.3 \
-  -chaindata /home/user/.arbitrum/arb1/nitro/l2chaindata -retention 180d -yes
-
-# Start Nitro from the patched image.
+docker start arbitrum-nitro
 ```
 
-Then run Nitro from `nitro-node-pruned:<tag>` with the same flags as before.
+With a patched v3.11 image, use `--entrypoint nitro-history-pruner
+nitro-node-pruned:v3.11.3` instead of mounting the binary.
+
 Setting `--execution.tx-indexer.tx-lookup-limit` to about the retention window
 in blocks (180 days ≈ 62,208,000 blocks on Arbitrum One) keeps the transaction
 index matched to it.
@@ -104,9 +114,11 @@ database lock, so it can't run alongside a live node.
   snapshot.
 - **The transaction-index step scans every lookup entry.** On Arbitrum One that
   takes tens of minutes. Bodies and receipts are deleted in seconds.
-- **Every Nitro release needs the patch re-applied.** Patches live in
-  `patches/<nitro tag>/`; the build script stops if none exist for the tag you
-  ask for.
+- **Keep the pruner's go-ethereum in step with Nitro's.** Bump the `replace`
+  in `go.mod` to the go-ethereum commit of the Nitro release you run
+  (`gh api repos/OffchainLabs/nitro/contents/go-ethereum?ref=<tag> --jq .sha`)
+  if its freezer format changes. Nitro v3.11 and earlier also need the
+  image patches re-applied for each release.
 - **Not for validators.** Validators need old blocks to build proofs. Run this
   only on RPC and full nodes.
 

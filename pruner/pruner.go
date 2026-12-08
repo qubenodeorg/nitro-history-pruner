@@ -83,7 +83,7 @@ func MakePlan(db ethdb.Database, freezerDir string, opts Options) (*Plan, error)
 	if err != nil {
 		return nil, fmt.Errorf("reading ancient item count: %w", err)
 	}
-	tail, err := db.Tail()
+	tail, err := db.Tail(rawdb.ChainFreezerBlockDataGroup)
 	if err != nil {
 		return nil, fmt.Errorf("reading ancient tail: %w", err)
 	}
@@ -150,13 +150,13 @@ func Execute(db ethdb.Database, plan *Plan) error {
 	// re-run finishes the job. The reverse order would leave lookups pointing
 	// at deleted bodies.
 	rawdb.PruneTransactionIndex(db, plan.Cutoff)
-	if _, err := db.TruncateTail(plan.Cutoff); err != nil {
+	if _, err := db.TruncateTail(rawdb.ChainFreezerBlockDataGroup, plan.Cutoff); err != nil {
 		return fmt.Errorf("truncating ancient tail to %d: %w", plan.Cutoff, err)
 	}
 	if err := db.SyncAncient(); err != nil {
 		return fmt.Errorf("syncing ancient store: %w", err)
 	}
-	tail, err := db.Tail()
+	tail, err := db.Tail(rawdb.ChainFreezerBlockDataGroup)
 	if err != nil {
 		return err
 	}
