@@ -1,0 +1,76 @@
+diff --git a/core/state/pruner/pruner.go b/core/state/pruner/pruner.go
+index 7a1821c..ba729df 100644
+--- a/core/state/pruner/pruner.go
++++ b/core/state/pruner/pruner.go
+@@ -168,40 +168,40 @@ func removeOtherRoots(db ethdb.Database, rootsList []common.Hash, stateBloom *st
+ 			startedAt := time.Now()
+ 			lastLog := time.Now()
+ 			firstBlockHash := rawdb.ReadCanonicalHash(db, firstBlockNum)
+-			block := rawdb.ReadBlock(db, firstBlockHash, firstBlockNum)
++			block := rawdb.ReadHeader(db, firstBlockHash, firstBlockNum) // header only: works on history-pruned DBs
+ 			for {
+-				if block == nil || block.Root() == (common.Hash{}) {
++				if block == nil || block.Root == (common.Hash{}) {
+ 					return
+ 				}
+-				bloomContains := stateBloom.Contain(block.Root().Bytes())
++				bloomContains := stateBloom.Contain(block.Root.Bytes())
+ 				if bloomContains {
+-					_, rootsContains := roots[block.Root()]
++					_, rootsContains := roots[block.Root]
+ 					if !rootsContains {
+ 						log.Info(
+ 							"Found false positive state root bloom filter match",
+-							"blockNum", block.Number(),
++							"blockNum", block.Number,
+ 							"blockHash", block.Hash(),
+-							"stateRoot", block.Root(),
++							"stateRoot", block.Root,
+ 						)
+ 						// This state root is a false positive of the bloom filter
+-						err := db.Delete(block.Root().Bytes())
++						err := db.Delete(block.Root.Bytes())
+ 						if err != nil {
+ 							errors <- err
+ 							return
+ 						}
+ 					}
+ 				}
+-				if block.NumberU64() <= endBlockNum {
++				if block.Number.Uint64() <= endBlockNum {
+ 					return
+ 				}
+ 				if thread == threads-1 && time.Since(lastLog) >= time.Second*30 {
+ 					lastLog = time.Now()
+ 					elapsed := time.Since(startedAt)
+ 					totalWork := float32(firstBlockNum - endBlockNum)
+-					completedBlocks := float32(block.NumberU64() - endBlockNum)
++					completedBlocks := float32(block.Number.Uint64() - endBlockNum)
+ 					log.Info("Removing old state roots", "elapsed", elapsed, "eta", time.Duration(float32(elapsed)*(totalWork/completedBlocks))-elapsed)
+ 				}
+-				block = rawdb.ReadBlock(db, block.ParentHash(), block.NumberU64()-1)
++				block = rawdb.ReadHeader(db, block.ParentHash, block.Number.Uint64()-1)
+ 			}
+ 		}(thread)
+ 	}
+@@ -640,12 +640,16 @@ func extractGenesis(db ethdb.Database, stateBloom *stateBloom, config *Config) e
+ 	if genesisHash == (common.Hash{}) {
+ 		return errors.New("missing genesis hash")
+ 	}
+-	genesis := rawdb.ReadBlock(db, genesisHash, 0)
++	// Only the state root is needed, so read the header alone: a
++	// history-pruned database keeps headers but not the genesis body.
++	genesis := rawdb.ReadHeader(db, genesisHash, 0)
+ 	if genesis == nil {
+-		return errors.New("missing genesis block")
++		return errors.New("missing genesis header")
+ 	}
+-
+-	return dumpRawTrieDescendants(db, genesis.Root(), stateBloom, config)
++	if genesis.Root == (common.Hash{}) || genesis.Root == types.EmptyRootHash {
++		return nil
++	}
++	return dumpRawTrieDescendants(db, genesis.Root, stateBloom, config)
+ }
+ 
+ func bloomFilterPath(datadir string) string {
